@@ -18,6 +18,32 @@ void main() {
     }
   });
 
+  group('key-order-vectors.json', () {
+    // An object is {"object": [[key, value], ...]} in insertion order and an
+    // array is {"array": [...]}, so the order survives any JSON parser.
+    Object? fromVector(Object? v) {
+      if (v is Map && v.containsKey('object')) {
+        return <String, Object?>{
+          for (final pair in v['object'] as List)
+            (pair as List)[0] as String: fromVector(pair[1]),
+        };
+      }
+      if (v is Map && v.containsKey('array')) {
+        return [for (final item in v['array'] as List) fromVector(item)];
+      }
+      return v;
+    }
+
+    final file = loadVectors('key-order-vectors.json');
+    final vectors = vectorList(file, 'vectors');
+    test('is not empty', () => expect(vectors, isNotEmpty));
+    for (final v in vectors) {
+      test(v['name'], () {
+        expect(canonicalJson(fromVector(v['input'])), v['expected']);
+      });
+    }
+  });
+
   group('pq-vectors.json messages round-trip through Dart', () {
     // Each message is JSON.stringify output. Parsing it with dart:convert
     // and re-serialising must give the same bytes back, or a Dart caller
