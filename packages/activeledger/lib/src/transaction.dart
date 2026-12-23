@@ -9,11 +9,17 @@ import 'key.dart';
 /// envelope, not a hash of it, not a length-prefixed form.
 ///
 /// [tx] is an ordinary map, and its insertion order is what gets signed,
-/// because the ledger does not sort keys. Build it once and sign it; if you
-/// edit it after signing, sign it again.
+/// because the ledger does not sort keys - except that keys that are array
+/// indexes (`"0"`, `"2"`, `"10"`, ...) are written first, in ascending
+/// numeric order, as JavaScript writes them; see [canonicalJson]. Build it
+/// once and sign it; if you edit it after signing, sign it again.
 class Transaction {
-  Transaction({required this.tx, Map<String, String>? sigs, this.selfsign})
-    : sigs = sigs ?? {};
+  Transaction({
+    required this.tx,
+    Map<String, String>? sigs,
+    this.selfsign,
+    this.territoriality,
+  }) : sigs = sigs ?? {};
 
   factory Transaction.fromJson(Map<String, Object?> json) {
     final tx = json[r'$tx'];
@@ -23,6 +29,7 @@ class Transaction {
       tx: tx.cast<String, Object?>(),
       sigs: sigs is Map ? sigs.cast<String, String>() : null,
       selfsign: json[r'$selfsign'] as bool?,
+      territoriality: json[r'$territoriality'] as String?,
     );
   }
 
@@ -36,6 +43,11 @@ class Transaction {
   /// Whether this is a self-signed transaction.
   bool? selfsign;
 
+  /// `$territoriality`: the node that must write first. It is on the
+  /// envelope, not in [tx], so it is not signed. The node refuses it
+  /// together with `$tx.$leader`.
+  String? territoriality;
+
   /// The exact string that is signed. Comparing it against what another
   /// implementation signed is the fastest way to diagnose a 1220
   /// "Signature Incorrect".
@@ -45,6 +57,7 @@ class Transaction {
     r'$selfsign': ?selfsign,
     r'$sigs': sigs,
     r'$tx': tx,
+    if (territoriality?.isNotEmpty ?? false) r'$territoriality': territoriality,
   };
 
   @override
@@ -95,6 +108,21 @@ class TransactionHandler {
   /// With [selfsign], the input also carries the key's `publicKey` and
   /// `type`, and `$sigs` is keyed by [inputLabel] rather than the identity -
   /// the ledger's self-signed path looks signatures up by `$i` label.
+  ///
+  /// [expire] sets `$tx.$expire`: after it, nodes refuse the transaction,
+  /// and a repeat of the same signed transaction is refused with
+  /// `Transaction Exists` instead of running twice. Set it on anything you
+  /// might retry. It is written as ISO 8601 UTC with milliseconds, the form
+  /// JavaScript's `toISOString` gives.
+  ///
+  /// [leader] sets `$tx.$leader: true`, asking the node that owns the stream
+  /// to commit on its own vote. It only applies when the streams written
+  /// belong to one node and the contract accepts it. Both are signed.
+  ///
+  /// [territoriality] sets `$territoriality` on the envelope (not signed).
+  /// The node refuses it together with [leader], so this throws
+  /// [ArgumentError] when both are given. An empty string counts as not set
+  /// and is not sent, as the node treats it.
   Transaction labelledTransaction({
     required Key key,
     required String namespace,
@@ -106,9 +134,20 @@ class TransactionHandler {
     Map<String, Object?>? outputs,
     Map<String, Object?>? readonly,
     bool selfsign = false,
+    DateTime? expire,
+    bool leader = false,
+    String? territoriality,
   }) {
     if (key.identity == null) {
       throw StateError('Key must have an identity - onboard it first.');
+    }
+    // The node tests $territoriality for truthiness, so an empty string is
+    // not territorial and does not conflict with leader.
+    if (leader && (territoriality?.isNotEmpty ?? false)) {
+      throw ArgumentError(
+        'leader mode and territoriality cannot be combined; the node refuses '
+        'both',
+      );
     }
 
     final input = <String, Object?>{...inputData, r'$stream': stream};
@@ -124,9 +163,15 @@ class TransactionHandler {
       r'$entry': ?entry,
       r'$o': ?outputs,
       r'$r': ?readonly,
+      if (expire != null) r'$expire': _isoMillis(expire),
+      if (leader) r'$leader': true,
     };
 
-    final tx = Transaction(tx: body, selfsign: selfsign ? true : null);
+    final tx = Transaction(
+      tx: body,
+      selfsign: selfsign ? true : null,
+      territoriality: territoriality,
+    );
     return signTransaction(
       tx,
       key,
@@ -164,3 +209,10 @@ class TransactionHandler {
     Connection connection,
   ) => connection.sendTransaction(tx);
 }
+
+/// [time] as ISO 8601 UTC with milliseconds, as JavaScript's `toISOString`
+/// writes it: `2027-01-02T03:05:06.007Z`.
+String _isoMillis(DateTime time) => DateTime.fromMillisecondsSinceEpoch(
+  time.millisecondsSinceEpoch,
+  isUtc: true,
+).toIso8601String();

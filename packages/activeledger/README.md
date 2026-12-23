@@ -158,6 +158,8 @@ final tx = transactions.labelledTransaction(
   inputData: {'message': 'hello'},
   outputs: {'target-stream': {'amount': 10}},
   entry: 'update',                 // optional $entry
+  expire: DateTime.now().add(const Duration(minutes: 5)), // optional $expire
+  leader: true,                    // optional $leader
 );
 
 final response = await connection.sendTransaction(tx);
@@ -183,11 +185,30 @@ transactions.signTransaction(tx, bob);
 `$sigs` is keyed by identity, or by `$i` label for a self-signed
 transaction (`selfsign: true`), which is what the ledger looks up.
 
+`expire` sets `$tx.$expire`. After that time nodes refuse the transaction,
+and a repeat of the same signed transaction is refused with
+`Transaction Exists` instead of running twice, so set it on anything you might
+retry. `leader: true` sets `$tx.$leader`, asking the node that owns the stream
+to commit on its own vote; it only applies when the streams written belong to
+one node. Both are signed. `territoriality: '<node>'` sets `$territoriality`
+on the envelope (not signed); the node refuses it together with `$leader`, so
+`labelledTransaction` does too. If you build the `$tx` yourself, truncate the
+time to milliseconds first (`toIso8601String()` adds microseconds when they
+are not zero), for example
+`DateTime.fromMillisecondsSinceEpoch(t.millisecondsSinceEpoch, isUtc: true).toIso8601String()`,
+and set `Transaction.territoriality` directly.
+
 ### Reading state
 
-There is no separate read API: a node's storage service listens only on the
-node's own host. Name the streams in `readonly` (`$r`) and have the contract
-return values with `returnToRemote`; they arrive in `response.responses`.
+A contract can read streams for you: name them in `readonly` (`$r`) and have
+the contract return values with `returnToRemote`; they arrive in
+`response.responses`.
+
+A node also serves reads on its API port: `POST /a/stream` returns stream
+state, `<id>:stream` metadata and `<umid>:umid` transactions by id, and
+`GET /a/status` reports the node. This SDK has no methods for them yet; see
+the [API guide](https://github.com/activeledger/activeledger/blob/master/docs/guide/api.md).
+The node's storage service itself listens only on the node's own host.
 
 ---
 
@@ -272,6 +293,15 @@ exactly. It is checked against the cross-language number vectors and against
 Node on tens of thousands of random doubles. It refuses `NaN`, infinities and
 integers a JavaScript number cannot hold, rather than signing something you
 did not write.
+
+Key order follows JavaScript too. Keys that are array indexes (`'0'`, `'2'`,
+`'10'`, up to `'4294967294'`) are written first, in ascending numeric order,
+then the other keys in the map's iteration order, so `{'b': 1, '2': 2}` is
+signed as `{"2":2,"b":1}`. The node re-stringifies the `$tx` it parsed, so
+any other order is refused as 1220. Use Dart's default `Map` (a
+`LinkedHashMap`, which keeps insertion order) for anything you sign; a
+`HashMap` or `SplayTreeMap` signs whatever order it iterates in. Checked
+against the cross-language key-order vectors.
 
 ---
 

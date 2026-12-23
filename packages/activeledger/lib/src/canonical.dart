@@ -4,7 +4,8 @@ import 'dart:typed_data';
 /// Serialises [value] exactly as JavaScript's `JSON.stringify` would.
 ///
 /// Activeledger signs the exact bytes of `JSON.stringify($tx)` encoded UTF-8
-/// - no hash prefix, no length prefix and no key sorting - and the ledger
+/// - no hash prefix, no length prefix and no key sorting beyond JavaScript's
+/// own (see below) - and the ledger
 /// verifies by re-stringifying the `$tx` it parsed. A signature over bytes
 /// that differ by one escape is simply invalid, and the ledger reports it as
 /// 1220 "Signature Incorrect", which says nothing about serialisation.
@@ -19,8 +20,15 @@ import 'dart:typed_data';
 /// | `1e20`         | `100000000000000000000.0` | `100000000000000000000` |
 /// | `2^53 + 1`     | `9007199254740993`   | `9007199254740992` |
 ///
+/// Object keys are written in the order JavaScript writes them: keys that are
+/// array indexes (`^(0|[1-9][0-9]*)$` with a value of at most 4294967294)
+/// first, in ascending numeric order, then every other key in the map's
+/// iteration order. So `{'b': 1, '2': 2}` is written `{"2":2,"b":1}`. Dart's
+/// default `Map` (a `LinkedHashMap`) iterates in insertion order; a
+/// `HashMap` or `SplayTreeMap` does not, and signs whatever order it yields.
+///
 /// Accepted values: `null`, `bool`, `num`, `String`, `Map` with `String`
-/// keys (insertion order is kept, as JavaScript keeps it), `Iterable`, and
+/// keys, `Iterable`, and
 /// any object with a `toJson()` method, which is called the way
 /// `JSON.stringify` calls `toJSON()`.
 ///
@@ -61,15 +69,8 @@ void _write(Object? value, StringBuffer out, int depth) {
   } else if (value is Map) {
     out.write('{');
     var first = true;
-    for (final entry in value.entries) {
+    for (final entry in _jsOrder(value)) {
       final key = entry.key;
-      if (key is! String) {
-        throw ArgumentError.value(
-          key,
-          'key',
-          'JSON object keys must be strings, got ${key.runtimeType}',
-        );
-      }
       if (!first) out.write(',');
       first = false;
       _writeString(key, out);
@@ -102,6 +103,47 @@ void _write(Object? value, StringBuffer out, int depth) {
     }
     _write(converted, out, depth + 1);
   }
+}
+
+/// The entries of [map] in the order `JSON.stringify` writes them: array
+/// index keys first, in ascending numeric order, then the rest in iteration
+/// order. The ledger re-stringifies the `$tx` it parsed, so any other order
+/// signs bytes it never sees, and it rejects them as 1220.
+List<MapEntry<String, Object?>> _jsOrder(Map<Object?, Object?> map) {
+  final indexed = <(int, MapEntry<String, Object?>)>[];
+  final rest = <MapEntry<String, Object?>>[];
+  for (final entry in map.entries) {
+    final key = entry.key;
+    if (key is! String) {
+      throw ArgumentError.value(
+        key,
+        'key',
+        'JSON object keys must be strings, got ${key.runtimeType}',
+      );
+    }
+    final index = _arrayIndex(key);
+    final e = MapEntry<String, Object?>(key, entry.value);
+    if (index == null) {
+      rest.add(e);
+    } else {
+      indexed.add((index, e));
+    }
+  }
+  if (indexed.isEmpty) return rest;
+  indexed.sort((a, b) => a.$1.compareTo(b.$1));
+  return [for (final (_, e) in indexed) e, ...rest];
+}
+
+/// The value of [key] if it is a JavaScript array index, otherwise null.
+int? _arrayIndex(String key) {
+  if (key.isEmpty || key.length > 10) return null;
+  if (key.length > 1 && key.codeUnitAt(0) == 0x30) return null;
+  var value = 0;
+  for (final c in key.codeUnits) {
+    if (c < 0x30 || c > 0x39) return null;
+    value = value * 10 + (c - 0x30);
+  }
+  return value <= 4294967294 ? value : null;
 }
 
 /// An integer as JavaScript would print it after parsing it into a double.

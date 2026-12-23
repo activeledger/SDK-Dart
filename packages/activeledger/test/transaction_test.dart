@@ -126,6 +126,103 @@ void main() {
         throwsStateError,
       );
     });
+
+    test('expire and leader are signed in the body', () {
+      final tx = transactions.labelledTransaction(
+        key: key,
+        namespace: 'ns',
+        contract: 'c',
+        inputLabel: 'input',
+        stream: 'stream-id',
+        expire: DateTime.utc(2027, 1, 2, 3, 5, 6, 7, 891),
+        leader: true,
+      );
+      expect(
+        tx.signedString,
+        endsWith(r',"$expire":"2027-01-02T03:05:06.007Z","$leader":true}'),
+      );
+    });
+
+    test('expire is written in UTC', () {
+      final tx = transactions.labelledTransaction(
+        key: key,
+        namespace: 'ns',
+        contract: 'c',
+        inputLabel: 'input',
+        stream: 'stream-id',
+        expire: DateTime.utc(2027).toLocal(),
+      );
+      expect(tx.tx[r'$expire'], '2027-01-01T00:00:00.000Z');
+    });
+
+    test('no expire and no leader leave the body alone', () {
+      final tx = transactions.labelledTransaction(
+        key: key,
+        namespace: 'ns',
+        contract: 'c',
+        inputLabel: 'input',
+        stream: 'stream-id',
+      );
+      expect(tx.signedString, isNot(contains(r'$expire')));
+      expect(tx.signedString, isNot(contains(r'$leader')));
+    });
+
+    test('territoriality is on the envelope and not signed', () {
+      final tx = transactions.labelledTransaction(
+        key: key,
+        namespace: 'ns',
+        contract: 'c',
+        inputLabel: 'input',
+        stream: 'stream-id',
+        territoriality: 'node-a',
+      );
+      expect(tx.signedString, isNot(contains(r'$territoriality')));
+      expect(tx.toJson()[r'$territoriality'], 'node-a');
+      expect(Transaction.fromJson(tx.toJson()).territoriality, 'node-a');
+    });
+
+    test('leader and territoriality are refused together', () {
+      expect(
+        () => transactions.labelledTransaction(
+          key: key,
+          namespace: 'ns',
+          contract: 'c',
+          inputLabel: 'input',
+          stream: 'stream-id',
+          leader: true,
+          territoriality: 'node-a',
+        ),
+        throwsArgumentError,
+      );
+    });
+
+    test('an empty territoriality is not set and does not conflict', () {
+      final tx = transactions.labelledTransaction(
+        key: key,
+        namespace: 'ns',
+        contract: 'c',
+        inputLabel: 'input',
+        stream: 'stream-id',
+        leader: true,
+        territoriality: '',
+      );
+      expect(tx.toJson().containsKey(r'$territoriality'), isFalse);
+    });
+
+    test('integer-like payload keys are signed in the ledger order', () {
+      final tx = transactions.labelledTransaction(
+        key: key,
+        namespace: 'ns',
+        contract: 'c',
+        inputLabel: 'input',
+        stream: 'stream-id',
+        inputData: {'b': 1, '2': 2},
+      );
+      expect(
+        tx.signedString,
+        contains(r'"input":{"2":2,"b":1,"$stream":"stream-id"}'),
+      );
+    });
   });
 
   test('signTransaction adds one signature per signer', () {
