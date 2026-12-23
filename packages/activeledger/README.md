@@ -192,9 +192,11 @@ retry. `leader: true` sets `$tx.$leader`, asking the node that owns the stream
 to commit on its own vote; it only applies when the streams written belong to
 one node. Both are signed. `territoriality: '<node>'` sets `$territoriality`
 on the envelope (not signed); the node refuses it together with `$leader`, so
-`labelledTransaction` does too. If you build the `$tx` yourself, write
-`$expire` as `DateTime.toUtc().toIso8601String()` and set
-`Transaction.territoriality` directly.
+`labelledTransaction` does too. If you build the `$tx` yourself, truncate the
+time to milliseconds first (`toIso8601String()` adds microseconds when they
+are not zero), for example
+`DateTime.fromMillisecondsSinceEpoch(t.millisecondsSinceEpoch, isUtc: true).toIso8601String()`,
+and set `Transaction.territoriality` directly.
 
 ### Reading state
 

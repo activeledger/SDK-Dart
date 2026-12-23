@@ -196,6 +196,19 @@ void main() {
       );
     });
 
+    test('an empty territoriality is not set and does not conflict', () {
+      final tx = transactions.labelledTransaction(
+        key: key,
+        namespace: 'ns',
+        contract: 'c',
+        inputLabel: 'input',
+        stream: 'stream-id',
+        leader: true,
+        territoriality: '',
+      );
+      expect(tx.toJson().containsKey(r'$territoriality'), isFalse);
+    });
+
     test('integer-like payload keys are signed in the ledger order', () {
       final tx = transactions.labelledTransaction(
         key: key,

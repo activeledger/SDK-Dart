@@ -57,7 +57,7 @@ class Transaction {
     r'$selfsign': ?selfsign,
     r'$sigs': sigs,
     r'$tx': tx,
-    r'$territoriality': ?territoriality,
+    if (territoriality?.isNotEmpty ?? false) r'$territoriality': territoriality,
   };
 
   @override
@@ -121,7 +121,8 @@ class TransactionHandler {
   ///
   /// [territoriality] sets `$territoriality` on the envelope (not signed).
   /// The node refuses it together with [leader], so this throws
-  /// [ArgumentError] when both are given.
+  /// [ArgumentError] when both are given. An empty string counts as not set
+  /// and is not sent, as the node treats it.
   Transaction labelledTransaction({
     required Key key,
     required String namespace,
@@ -140,7 +141,9 @@ class TransactionHandler {
     if (key.identity == null) {
       throw StateError('Key must have an identity - onboard it first.');
     }
-    if (leader && territoriality != null) {
+    // The node tests $territoriality for truthiness, so an empty string is
+    // not territorial and does not conflict with leader.
+    if (leader && (territoriality?.isNotEmpty ?? false)) {
       throw ArgumentError(
         'leader mode and territoriality cannot be combined; the node refuses '
         'both',
