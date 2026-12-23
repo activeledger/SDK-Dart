@@ -1,5 +1,19 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- **Object keys that are array indexes are written first, in ascending numeric order**, as JavaScript's `JSON.stringify` writes them. The node verifies against its own `JSON.stringify` of the `$tx` it parsed, so a payload such as `{'b': 1, '2': 2}` was signed in an order the node never sees and refused as 1220 "Signature Incorrect". Checked against the new `vectors/key-order-vectors.json`.
+
+### Added
+
+- `labelledTransaction` takes `expire` (`$tx.$expire`), `leader` (`$tx.$leader`) and `territoriality` (`$territoriality` on the envelope, unsigned). `Transaction` has a `territoriality` field.
+
+### Documentation
+
+- The README no longer says there is no read API: it points to the node's `POST /a/stream` and `GET /a/status`.
+
 ## 1.1.0
 
 ### Changed behaviour
