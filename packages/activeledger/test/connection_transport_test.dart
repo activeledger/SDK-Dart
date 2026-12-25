@@ -395,6 +395,108 @@ void main() {
       stop = true;
     });
 
+    test('no limit when the timeout is null', () async {
+      handler = (request) async {
+        await Future<void>.delayed(const Duration(milliseconds: 300));
+        request.response.write('{}');
+      };
+      final connection = Connection.fromUrl(
+        'http://127.0.0.1:${server.port}',
+        timeout: null,
+      );
+      addTearDown(connection.close);
+      expect((await connection.sendTransaction({'x': 1})).raw, isEmpty);
+    });
+
+    test('the TimeoutException carries the limit', () async {
+      const limit = Duration(milliseconds: 50);
+      final connection = Connection.fromUrl(
+        'http://localhost',
+        client: MockClient.streaming(
+          (request, body) => Completer<http.StreamedResponse>().future,
+        ),
+        timeout: limit,
+      );
+      await expectLater(
+        connection.sendTransaction({'x': 1}),
+        throwsA(
+          isA<TimeoutException>().having((e) => e.duration, 'duration', limit),
+        ),
+      );
+    });
+
+    test('a reply that starts after the limit is released', () async {
+      final answer = Completer<http.StreamedResponse>();
+      final cancelled = Completer<void>();
+      final reply = StreamController<List<int>>(onCancel: cancelled.complete);
+      final connection = Connection.fromUrl(
+        'http://localhost',
+        client: MockClient.streaming((request, body) => answer.future),
+        timeout: const Duration(milliseconds: 50),
+      );
+      await expectLater(
+        connection.sendTransaction({'x': 1}),
+        throwsA(isA<TimeoutException>()),
+      );
+      answer.complete(http.StreamedResponse(reply.stream, 200));
+      await cancelled.future.timeout(const Duration(seconds: 5));
+    });
+
+    test(
+      'a request that fails after the limit is not an unhandled error',
+      () async {
+        final answer = Completer<http.StreamedResponse>();
+        final connection = Connection.fromUrl(
+          'http://localhost',
+          client: MockClient.streaming((request, body) => answer.future),
+          timeout: const Duration(milliseconds: 50),
+        );
+        await expectLater(
+          connection.sendTransaction({'x': 1}),
+          throwsA(isA<TimeoutException>()),
+        );
+        answer.completeError(http.ClientException('closed'));
+        await pumpEventQueue();
+      },
+    );
+
+    test('a reply that stalls after the headers is released', () async {
+      final cancelled = Completer<void>();
+      final reply = StreamController<List<int>>(onCancel: cancelled.complete)
+        ..add(utf8.encode('{'));
+      final connection = Connection.fromUrl(
+        'http://localhost',
+        client: MockClient.streaming(
+          (request, body) async => http.StreamedResponse(reply.stream, 200),
+        ),
+        timeout: const Duration(milliseconds: 50),
+      );
+      await expectLater(
+        connection.sendTransaction({'x': 1}),
+        throwsA(isA<TimeoutException>()),
+      );
+      await cancelled.future.timeout(const Duration(seconds: 5));
+    });
+
+    test('a reply over the size limit is not read to its end', () async {
+      final cancelled = Completer<void>();
+      final reply = StreamController<List<int>>(onCancel: cancelled.complete)
+        ..add(Uint8List(Connection.maxReplyBytes))
+        ..add(Uint8List(1));
+      final client = MockClient.streaming(
+        (request, body) async => http.StreamedResponse(reply.stream, 200),
+      );
+      await expectLater(
+        connect(client: client).sendTransaction({'x': 1}),
+        throwsA(isA<ActiveledgerException>()),
+      );
+      await cancelled.future.timeout(const Duration(seconds: 5));
+    });
+
+    test('the size limit is 32 MB', () {
+      expect(Connection.maxReplyBytes, 32 * 1024 * 1024);
+    });
+
     for (final (size, accepted) in [
       (Connection.maxReplyBytes, true),
       (Connection.maxReplyBytes + 1, false),
