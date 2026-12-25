@@ -253,6 +253,51 @@ void main() {
     expect(copy.toString(), tx.toString());
   });
 
+  group('refused when building', () {
+    late Key key;
+    setUp(() => key = KeyHandler().generateKey('k')..identity = 'abc');
+
+    Transaction build({String contract = 'c', Map<String, Object?>? outputs}) =>
+        TransactionHandler().labelledTransaction(
+          key: key,
+          namespace: 'default',
+          contract: contract,
+          inputLabel: 'in',
+          stream: 'abc',
+          outputs: outputs,
+        );
+
+    test('an empty contract', () {
+      expect(() => build(contract: ''), throwsArgumentError);
+      expect(
+        () => TransactionHandler().buildOnboardKeyTx(key, contract: ''),
+        throwsArgumentError,
+      );
+    });
+
+    test('an output whose \$stream is not a string', () {
+      for (final stream in <Object?>[
+        1,
+        null,
+        ['abc'],
+      ]) {
+        expect(
+          () => build(
+            outputs: {
+              'out': {r'$stream': stream},
+            },
+          ),
+          throwsArgumentError,
+        );
+      }
+      final outputs = {
+        'out': {r'$stream': 'def'},
+        'plain': {'amount': 1},
+      };
+      expect(build(outputs: outputs).tx[r'$o'], outputs);
+    });
+  });
+
   group('Connection and onboarding', () {
     test('posts the canonical envelope and parses the response', () async {
       late http.Request seen;

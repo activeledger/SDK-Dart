@@ -1,4 +1,6 @@
+import 'dart:async';
 import 'dart:convert';
+import 'dart:typed_data';
 
 import 'package:http/http.dart' as http;
 
@@ -13,6 +15,9 @@ import 'transaction.dart';
 /// // or
 /// final connection = Connection.fromUrl('http://localhost:5260');
 /// ```
+///
+/// [timeout] is for the whole exchange, from sending the request to the end
+/// of the reply: 30 seconds unless given, or no limit when null.
 class Connection {
   /// A connection to `protocol://address:port`.
   Connection(
@@ -20,13 +25,21 @@ class Connection {
     String address,
     Object port, {
     http.Client? client,
-  }) : this.fromUrl('$protocol://$address:$port', client: client);
+    Duration? timeout = defaultTimeout,
+  }) : this.fromUrl(
+         '$protocol://$address:$port',
+         client: client,
+         timeout: timeout,
+       );
 
   /// A connection to the node at [url].
-  Connection.fromUrl(String url, {http.Client? client})
-    : baseUri = Uri.parse(url),
-      _client = client ?? http.Client(),
-      _ownsClient = client == null {
+  Connection.fromUrl(
+    String url, {
+    http.Client? client,
+    this.timeout = defaultTimeout,
+  }) : baseUri = Uri.parse(url),
+       _client = client ?? http.Client(),
+       _ownsClient = client == null {
     if (!baseUri.hasScheme ||
         !(baseUri.isScheme('http') || baseUri.isScheme('https'))) {
       throw ArgumentError.value(
@@ -36,6 +49,15 @@ class Connection {
       );
     }
   }
+
+  /// The [timeout] used when none is given.
+  static const Duration defaultTimeout = Duration(seconds: 30);
+
+  /// The largest reply body accepted, in bytes (32 MB).
+  static const int maxReplyBytes = 32 * 1024 * 1024;
+
+  /// How long one exchange may take, or null for no limit.
+  final Duration? timeout;
 
   /// The node's address.
   final Uri baseUri;
@@ -52,21 +74,21 @@ class Connection {
   /// **A rejected transaction is HTTP 200.** Check
   /// [LedgerResponse.committed], never only that this did not throw. This
   /// throws a [LedgerHttpException] for a non-2xx status, and an
-  /// [ActiveledgerException] for a 2xx body that is not a JSON object.
+  /// [ActiveledgerException] for a 2xx body that is not a JSON object or a
+  /// body over [maxReplyBytes].
+  ///
+  /// Throws a [TimeoutException] after [timeout]. The node may still have
+  /// processed the transaction: set `$expire` on anything you might retry.
   Future<LedgerResponse> sendTransaction(Object transaction) async {
     final body = transaction is Transaction
         ? canonicalJson(transaction.toJson())
         : transaction is String
         ? transaction
         : canonicalJson(transaction);
-    final response = await _client.post(
-      baseUri,
-      headers: {'Content-Type': 'application/json'},
-      body: utf8.encode(body),
-    );
-    final text = utf8.decode(response.bodyBytes, allowMalformed: true);
-    if (response.statusCode < 200 || response.statusCode >= 300) {
-      throw LedgerHttpException(response.statusCode, text);
+    final (status, bytes) = await _post(utf8.encode(body));
+    final text = utf8.decode(bytes, allowMalformed: true);
+    if (status < 200 || status >= 300) {
+      throw LedgerHttpException(status, text);
     }
     final Object? decoded;
     try {
@@ -78,6 +100,56 @@ class Connection {
       throw ActiveledgerException('Unexpected ledger response: $text');
     }
     return LedgerResponse(decoded.cast<String, Object?>());
+  }
+
+  /// Posts [body] and reads the reply, within [timeout] and [maxReplyBytes].
+  Future<(int, Uint8List)> _post(List<int> body) async {
+    final elapsed = Stopwatch()..start();
+    Future<T> limited<T>(Future<T> step) {
+      final limit = timeout;
+      return limit == null
+          ? step
+          : step.timeout(
+              limit - elapsed.elapsed,
+              onTimeout: () => throw TimeoutException(
+                'The ledger did not finish replying in time',
+                limit,
+              ),
+            );
+    }
+
+    final request = http.Request('POST', baseUri)
+      ..headers['Content-Type'] = 'application/json'
+      ..bodyBytes = body;
+    final sending = _client.send(request);
+    final http.StreamedResponse response;
+    try {
+      response = await limited(sending);
+    } on TimeoutException {
+      // Release the socket if the reply turns up later.
+      unawaited(
+        sending
+            .then<void>((late) => late.stream.listen(null).cancel())
+            .catchError((_) {}),
+      );
+      rethrow;
+    }
+
+    final chunks = StreamIterator(response.stream);
+    final bytes = BytesBuilder(copy: false);
+    try {
+      while (await limited(chunks.moveNext())) {
+        bytes.add(chunks.current);
+        if (bytes.length > maxReplyBytes) {
+          throw ActiveledgerException(
+            'The reply is larger than $maxReplyBytes bytes',
+          );
+        }
+      }
+    } finally {
+      unawaited(chunks.cancel().catchError((_) {}));
+    }
+    return (response.statusCode, bytes.takeBytes());
   }
 
   /// Closes the underlying HTTP client, if this connection created it.

@@ -1,9 +1,11 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:activeledger/activeledger.dart';
 import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
 import 'package:test/test.dart';
 
 /// Connection over a real socket: an in-process HttpServer on loopback, so
@@ -342,6 +344,88 @@ void main() {
         ),
       );
     });
+  });
+
+  group('limits', () {
+    test('30 seconds unless given', () {
+      expect(connect().timeout, const Duration(seconds: 30));
+      expect(
+        Connection('http', 'localhost', 5260).timeout,
+        const Duration(seconds: 30),
+      );
+      expect(
+        Connection('http', 'localhost', 5260, timeout: null).timeout,
+        isNull,
+      );
+    });
+
+    test('a node that does not answer is a TimeoutException', () async {
+      final release = Completer<void>();
+      handler = (request) => release.future;
+      final connection = Connection.fromUrl(
+        'http://127.0.0.1:${server.port}',
+        timeout: const Duration(milliseconds: 200),
+      );
+      addTearDown(connection.close);
+      await expectLater(
+        connection.sendTransaction({'x': 1}),
+        throwsA(isA<TimeoutException>()),
+      );
+      release.complete();
+    });
+
+    test('the limit covers a reply that keeps trickling', () async {
+      var stop = false;
+      handler = (request) async {
+        request.response.bufferOutput = false;
+        while (!stop) {
+          request.response.write(' ');
+          await Future<void>.delayed(const Duration(milliseconds: 20));
+        }
+      };
+      final connection = Connection.fromUrl(
+        'http://127.0.0.1:${server.port}',
+        timeout: const Duration(milliseconds: 300),
+      );
+      addTearDown(connection.close);
+      await expectLater(
+        connection.sendTransaction({'x': 1}),
+        throwsA(isA<TimeoutException>()),
+      );
+      stop = true;
+    });
+
+    for (final (size, accepted) in [
+      (Connection.maxReplyBytes, true),
+      (Connection.maxReplyBytes + 1, false),
+    ]) {
+      test('a reply of $size bytes: accepted $accepted', () async {
+        final client = MockClient.streaming(
+          (request, body) async => http.StreamedResponse(
+            Stream.fromIterable([
+              utf8.encode('{}'),
+              Uint8List(size - 2)..fillRange(0, size - 2, 0x20),
+            ]),
+            200,
+          ),
+        );
+        final sent = connect(client: client).sendTransaction({'x': 1});
+        if (accepted) {
+          expect((await sent).raw, isEmpty);
+        } else {
+          await expectLater(
+            sent,
+            throwsA(
+              isA<ActiveledgerException>().having(
+                (e) => e.message,
+                'message',
+                contains('larger than'),
+              ),
+            ),
+          );
+        }
+      });
+    }
   });
 
   group('connection lifetime', () {

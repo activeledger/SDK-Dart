@@ -85,6 +85,7 @@ class TransactionHandler {
     String contract = 'onboard',
     String namespace = 'default',
   }) {
+    _checkContract(contract);
     final tx = Transaction(
       selfsign: true,
       tx: {
@@ -123,6 +124,9 @@ class TransactionHandler {
   /// The node refuses it together with [leader], so this throws
   /// [ArgumentError] when both are given. An empty string counts as not set
   /// and is not sent, as the node treats it.
+  ///
+  /// Throws [ArgumentError] when [contract] is empty, or an [outputs] entry
+  /// has a `$stream` that is not a string.
   Transaction labelledTransaction({
     required Key key,
     required String namespace,
@@ -141,6 +145,14 @@ class TransactionHandler {
     if (key.identity == null) {
       throw StateError('Key must have an identity - onboard it first.');
     }
+    _checkContract(contract);
+    outputs?.forEach((label, output) {
+      if (output is Map &&
+          output.containsKey(r'$stream') &&
+          output[r'$stream'] is! String) {
+        throw ArgumentError('\$o "$label": \$stream must be a string');
+      }
+    });
     // The node tests $territoriality for truthiness, so an empty string is
     // not territorial and does not conflict with leader.
     if (leader && (territoriality?.isNotEmpty ?? false)) {
@@ -208,6 +220,12 @@ class TransactionHandler {
     Transaction tx,
     Connection connection,
   ) => connection.sendTransaction(tx);
+}
+
+void _checkContract(String contract) {
+  if (contract.isEmpty) {
+    throw ArgumentError.value(contract, 'contract', 'must not be empty');
+  }
 }
 
 /// [time] as ISO 8601 UTC with milliseconds, as JavaScript's `toISOString`

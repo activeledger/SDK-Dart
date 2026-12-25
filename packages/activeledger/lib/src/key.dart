@@ -262,7 +262,12 @@ class KeyHandler {
   /// Writes [key] to `<location>/<name ?? key.name>.json` in the JavaScript
   /// SDK's key file format.
   ///
-  /// The file contains the private key. Store it accordingly.
+  /// The file contains the private key. Store it accordingly. On Linux, macOS
+  /// and Android it is readable and writable by its owner only (mode 0600),
+  /// including when an existing file is overwritten.
+  ///
+  /// The name must be a plain file name: [ArgumentError] if it contains `/`
+  /// or `\`, or is `.` or `..`.
   Future<void> exportKey(
     Key key,
     String location, {
@@ -270,6 +275,17 @@ class KeyHandler {
     bool overwrite = false,
     String? name,
   }) async {
+    final fileName = name ?? key.name;
+    if (fileName == '.' ||
+        fileName == '..' ||
+        fileName.contains('/') ||
+        fileName.contains(r'\')) {
+      throw ArgumentError.value(
+        fileName,
+        'name',
+        r'a key file name must not contain / or \, or be . or ..',
+      );
+    }
     final dir = Directory(location);
     if (createDir) await dir.create(recursive: true);
     if (!await dir.exists()) {
@@ -278,14 +294,41 @@ class KeyHandler {
     final base = location.endsWith('/')
         ? location.substring(0, location.length - 1)
         : location;
-    final file = File('$base/${name ?? key.name}.json');
-    if (await file.exists() && !overwrite) {
+    final file = File('$base/$fileName.json');
+    var created = true;
+    try {
+      await file.create(exclusive: true);
+    } on PathExistsException {
+      if (!overwrite) {
+        throw FileSystemException(
+          'File already exists, set overwrite to true or use a different name',
+          file.path,
+        );
+      }
+      created = false;
+    }
+    try {
+      // Before the contents, so the key is never in a file others can read.
+      await _restrictToOwner(file);
+      await file.writeAsString(jsonEncode(key.toJson()));
+    } catch (_) {
+      if (created) await file.delete();
+      rethrow;
+    }
+  }
+
+  /// Sets mode 0600. dart:io has no call for it, so this runs `chmod`.
+  /// Windows has no such mode, and an iOS app cannot start a process and has
+  /// its own container.
+  static Future<void> _restrictToOwner(File file) async {
+    if (Platform.isWindows || Platform.isIOS) return;
+    final result = await Process.run('chmod', ['600', file.absolute.path]);
+    if (result.exitCode != 0) {
       throw FileSystemException(
-        'File already exists, set overwrite to true or use a different name',
+        'Unable to set the key file mode to 0600: ${result.stderr}',
         file.path,
       );
     }
-    await file.writeAsString(jsonEncode(key.toJson()));
   }
 
   /// Reads a key file written by [exportKey] or by the JavaScript SDK.

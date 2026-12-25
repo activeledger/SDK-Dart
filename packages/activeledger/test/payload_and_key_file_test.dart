@@ -76,6 +76,42 @@ void main() {
       await keys.exportKey(key, '${dir.path}/', overwrite: true, name: 'bob');
     });
 
+    test(
+      'the file is readable by its owner only, also when overwritten',
+      () async {
+        final key = keys.generateKey('dave');
+        final file = File('${dir.path}/dave.json');
+        int mode() => file.statSync().mode & 0x1ff;
+
+        await keys.exportKey(key, dir.path);
+        expect(mode(), 0x180); // 0600
+
+        Process.runSync('chmod', ['644', file.path]);
+        await keys.exportKey(key, dir.path, overwrite: true);
+        expect(mode(), 0x180);
+        expect((await keys.importKey(file.path)).toJson(), key.toJson());
+      },
+      testOn: '!windows',
+    );
+
+    test('refuses a name that is not a plain file name', () async {
+      for (final name in ['../eve', 'a/b', r'a\b', '/eve', '.', '..']) {
+        await expectLater(
+          keys.exportKey(keys.generateKey(name), dir.path),
+          throwsArgumentError,
+          reason: name,
+        );
+        await expectLater(
+          keys.exportKey(keys.generateKey('eve'), dir.path, name: name),
+          throwsArgumentError,
+          reason: name,
+        );
+      }
+      expect(dir.listSync(), isEmpty);
+      await keys.exportKey(keys.generateKey('a/b'), dir.path, name: 'ab');
+      expect(File('${dir.path}/ab.json').existsSync(), isTrue);
+    });
+
     test('creates the directory when asked', () async {
       final key = keys.generateKey('carol');
       final nested = '${dir.path}/a/b';

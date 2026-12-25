@@ -106,18 +106,21 @@ void main() {
       expect(Recovery.validate('  $good\n'.replaceAll(' ', '  ')), good);
     });
 
-    test('names a word that is not in the list', () {
-      expect(
-        () => Recovery.validate(good.replaceFirst('about', 'abut')),
-        throwsA(
-          isA<ArgumentError>().having(
-            (e) => e.message,
-            'message',
-            contains('word 12 ("abut")'),
+    test(
+      'gives the position of a word that is not in the list, not the word',
+      () {
+        expect(
+          () => Recovery.validate(good.replaceFirst('about', 'abut')),
+          throwsA(
+            isA<ArgumentError>().having(
+              (e) => e.message,
+              'message',
+              allOf(contains('word 12 '), isNot(contains('abut'))),
+            ),
           ),
-        ),
-      );
-    });
+        );
+      },
+    );
 
     test('rejects a bad checksum', () {
       expect(
