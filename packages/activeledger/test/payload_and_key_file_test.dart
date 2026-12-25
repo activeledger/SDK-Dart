@@ -87,8 +87,18 @@ void main() {
         expect(mode(), 0x180); // 0600
 
         Process.runSync('chmod', ['644', file.path]);
+        final before = file.readAsStringSync();
+        final earlier = file.openSync();
         await keys.exportKey(key, dir.path, overwrite: true);
         expect(mode(), 0x180);
+        // A new file took the name: the earlier one was not written to.
+        final other = keys.generateKey('dave');
+        await keys.exportKey(other, dir.path, overwrite: true);
+        expect(utf8.decode(earlier.readSync(earlier.lengthSync())), before);
+        earlier.closeSync();
+        await keys.exportKey(key, dir.path, overwrite: true);
+        // Nothing else is left in the folder.
+        expect(dir.listSync().map((e) => e.path), [file.path]);
         expect((await keys.importKey(file.path)).toJson(), key.toJson());
       },
       testOn: '!windows',

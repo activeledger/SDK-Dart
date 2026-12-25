@@ -295,25 +295,33 @@ class KeyHandler {
         ? location.substring(0, location.length - 1)
         : location;
     final file = File('$base/$fileName.json');
-    var created = true;
+    // The key is written to a new file in a folder only the owner can enter,
+    // then renamed into place, so no file that others could open, now or
+    // earlier, ever holds it.
+    var reserved = false;
+    final temp = await dir.createTemp('.activeledger-key-');
     try {
-      await file.create(exclusive: true);
-    } on PathExistsException {
+      final written = File('${temp.path}/key.json');
+      await written.create(exclusive: true);
+      await _restrictToOwner(written);
+      await written.writeAsString(jsonEncode(key.toJson()), flush: true);
       if (!overwrite) {
-        throw FileSystemException(
-          'File already exists, set overwrite to true or use a different name',
-          file.path,
-        );
+        // A rename replaces, so claim the name first with an empty file.
+        try {
+          await file.create(exclusive: true);
+        } on PathExistsException {
+          throw FileSystemException(
+            'File already exists, set overwrite to true or use a different name',
+            file.path,
+          );
+        }
+        reserved = true;
       }
-      created = false;
-    }
-    try {
-      // Before the contents, so the key is never in a file others can read.
-      await _restrictToOwner(file);
-      await file.writeAsString(jsonEncode(key.toJson()));
-    } catch (_) {
-      if (created) await file.delete();
-      rethrow;
+      await written.rename(file.path);
+      reserved = false;
+    } finally {
+      if (reserved) await file.delete();
+      await temp.delete(recursive: true);
     }
   }
 
