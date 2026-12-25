@@ -4,7 +4,7 @@
 
 ### Changed behaviour
 
-- **`exportKey` writes the key file with mode 0600** (owner read and write only) on Linux, macOS and Android, also when it overwrites a file. Overwriting puts a new file in place of the old one, so a symbolic link at that path is replaced, not followed. What to do: if another user account reads the file, change its mode after exporting.
+- **`exportKey` writes the key file with mode 0600** (owner read and write only) on Linux, macOS and Android, also when it overwrites a file. Overwriting puts a new file in place of the old one, so a symbolic link at that path is replaced, not followed. Overwriting needs permission to create files in the folder. Exporting on these systems needs the `chmod` command and a filesystem with Unix modes, and throws a `FileSystemException` without them. What to do: if another user account reads the file, change its mode after exporting.
 - **`exportKey` refuses a file name that contains `/` or `\`, or is `.` or `..`**, with an `ArgumentError`. What to do: put the directory in `location`, and pass `name` when the key's own name contains one of these.
 - **`Connection` allows 30 seconds for an exchange**, from sending the request to the end of the reply, then throws a `TimeoutException`. What to do: pass `timeout` for another limit, or `timeout: null` for none.
 - **A reply body over 32 MB (`Connection.maxReplyBytes`) throws `ActiveledgerException`.**
@@ -17,6 +17,7 @@
 
 ### Added
 
+- `Connection` has a `timeout` field and constructor parameter (`Connection.defaultTimeout` is 30 seconds).
 - `labelledTransaction` takes `expire` (`$tx.$expire`), `leader` (`$tx.$leader`) and `territoriality` (`$territoriality` on the envelope, unsigned). `Transaction` has a `territoriality` field.
 
 ### Documentation

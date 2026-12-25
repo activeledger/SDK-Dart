@@ -260,7 +260,10 @@ final loaded = await keys.importKey('keys/identity.json');
 The format is the JavaScript SDK's, so key files move between the two.
 
 The file holds the private key, so it is written with mode 0600 (owner only)
-on Linux, macOS and Android, also when overwriting. An existing file is kept
+on Linux, macOS and Android, also when overwriting. That needs the `chmod`
+command and a filesystem with Unix modes; `exportKey` throws a
+`FileSystemException` without them. Overwriting needs permission to create
+files in the folder. An existing file is kept
 unless you pass `overwrite: true`. The file name must not contain `/` or `\`,
 or be `.` or `..`; pass `name` to use one that differs from the key's name.
 

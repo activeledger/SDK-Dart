@@ -266,6 +266,10 @@ class KeyHandler {
   /// and Android it is readable and writable by its owner only (mode 0600),
   /// including when an existing file is overwritten.
   ///
+  /// That needs the `chmod` command and a filesystem with Unix modes, and
+  /// throws a [FileSystemException] without them. Overwriting needs
+  /// permission to create files in the folder.
+  ///
   /// The name must be a plain file name: [ArgumentError] if it contains `/`
   /// or `\`, or is `.` or `..`.
   Future<void> exportKey(
@@ -330,7 +334,16 @@ class KeyHandler {
   /// its own container.
   static Future<void> _restrictToOwner(File file) async {
     if (Platform.isWindows || Platform.isIOS) return;
-    final result = await Process.run('chmod', ['600', file.absolute.path]);
+    final ProcessResult result;
+    try {
+      result = await Process.run('chmod', ['600', file.absolute.path]);
+    } on ProcessException catch (e) {
+      throw FileSystemException(
+        'Unable to set the key file mode to 0600, chmod did not start: '
+        '${e.message}',
+        file.path,
+      );
+    }
     if (result.exitCode != 0) {
       throw FileSystemException(
         'Unable to set the key file mode to 0600: ${result.stderr}',
