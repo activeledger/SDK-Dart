@@ -198,6 +198,14 @@ are not zero), for example
 `DateTime.fromMillisecondsSinceEpoch(t.millisecondsSinceEpoch, isUtc: true).toIso8601String()`,
 and set `Transaction.territoriality` directly.
 
+### Limits
+
+An exchange with the node may take 30 seconds, then `sendTransaction` throws a
+`TimeoutException`. Change it with
+`Connection.fromUrl(url, timeout: const Duration(minutes: 1))`, or `null` for
+no limit. The node may still have processed the transaction, so set `expire`
+before you retry one. A reply body may be up to 32 MB.
+
 ### Reading state
 
 A contract can read streams for you: name them in `readonly` (`$r`) and have
@@ -250,6 +258,14 @@ final loaded = await keys.importKey('keys/identity.json');
 ```
 
 The format is the JavaScript SDK's, so key files move between the two.
+
+The file holds the private key, so it is written with mode 0600 (owner only)
+on Linux, macOS and Android, also when overwriting. That needs the `chmod`
+command and a filesystem with Unix modes; `exportKey` throws a
+`FileSystemException` without them. Overwriting needs permission to create
+files in the folder. An existing file is kept
+unless you pass `overwrite: true`. The file name must not contain `/` or `\`,
+or be `.` or `..`; pass `name` to use one that differs from the key's name.
 
 Importing checks the public key belongs to the private key (secp256k1 by
 deriving it, ml-dsa-65 by a sign and verify round trip) and throws a

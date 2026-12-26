@@ -103,13 +103,13 @@ abstract final class Recovery {
 
     final bits = StringBuffer();
     for (var i = 0; i < words.length; i++) {
-      // Checked before the checksum so the error names the offending word
-      // rather than blaming the checksum for a typo the caller can see.
+      // Checked before the checksum so the error points at the word rather
+      // than blaming the checksum. It gives the position only: the words of
+      // a phrase do not belong in an error message.
       final index = _wordIndex[words[i]];
       if (index == null) {
         throw ArgumentError(
-          'word ${i + 1} ("${words[i]}") is not in the '
-          'BIP-39 English wordlist',
+          'word ${i + 1} is not in the BIP-39 English wordlist',
         );
       }
       bits.write(index.toRadixString(2).padLeft(11, '0'));

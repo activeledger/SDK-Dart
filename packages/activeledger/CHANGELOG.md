@@ -2,12 +2,22 @@
 
 ## Unreleased
 
+### Changed behaviour
+
+- **`exportKey` writes the key file with mode 0600** (owner read and write only) on Linux, macOS and Android, also when it overwrites a file. Overwriting puts a new file in place of the old one, so a symbolic link at that path is replaced, not followed. Overwriting needs permission to create files in the folder. Exporting on these systems needs the `chmod` command and a filesystem with Unix modes, and throws a `FileSystemException` without them. What to do: if another user account reads the file, change its mode after exporting.
+- **`exportKey` refuses a file name that contains `/` or `\`, or is `.` or `..`**, with an `ArgumentError`. What to do: put the directory in `location`, and pass `name` when the key's own name contains one of these.
+- **`Connection` allows 30 seconds for an exchange**, from sending the request to the end of the reply, then throws a `TimeoutException`. What to do: pass `timeout` for another limit, or `timeout: null` for none.
+- **A reply body over 32 MB (`Connection.maxReplyBytes`) throws `ActiveledgerException`.**
+- `labelledTransaction` and `buildOnboardKeyTx` throw `ArgumentError` for an empty `contract`, and `labelledTransaction` for an output whose `$stream` is not a string.
+- The error for a recovery phrase word that is not in the wordlist gives the word's position, not the word.
+
 ### Fixed
 
 - **Object keys that are array indexes are written first, in ascending numeric order**, as JavaScript's `JSON.stringify` writes them. The node verifies against its own `JSON.stringify` of the `$tx` it parsed, so a payload such as `{'b': 1, '2': 2}` was signed in an order the node never sees and refused as 1220 "Signature Incorrect". Checked against the new `vectors/key-order-vectors.json`.
 
 ### Added
 
+- `Connection` has a `timeout` field and constructor parameter (`Connection.defaultTimeout` is 30 seconds).
 - `labelledTransaction` takes `expire` (`$tx.$expire`), `leader` (`$tx.$leader`) and `territoriality` (`$territoriality` on the envelope, unsigned). `Transaction` has a `territoriality` field.
 
 ### Documentation

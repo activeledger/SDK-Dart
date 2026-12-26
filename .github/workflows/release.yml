@@ -26,12 +26,19 @@ permissions:
   contents: write
   actions: write # to dispatch publish.yml on the new tag
 
+env:
+  VERSION: ${{ inputs.version }}
+
 jobs:
   release:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: dart-lang/setup-dart@v1
+      - name: Check the version input
+        run: |
+          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]] || { echo "::error::version must look like 1.2.3 or 1.2.3-beta.1"; exit 1; }
+
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: dart-lang/setup-dart@cee4e449d4fea02e63936d7de06aebedcd436e91 # v1.9.0
 
       - name: Resolve, analyse and test
         run: |
@@ -43,7 +50,7 @@ jobs:
       - name: Bump both package versions
         run: |
           set -eu
-          v="${{ inputs.version }}"
+          v="$VERSION"
           for pkg in activeledger activeledger_falcon; do
             sed -i "0,/^version: .*/s//version: $v/" "packages/$pkg/pubspec.yaml"
             grep -q "^version: $v$" "packages/$pkg/pubspec.yaml" || { echo "bump did not take for $pkg"; exit 1; }
@@ -56,19 +63,19 @@ jobs:
           git config user.email "github-actions[bot]@users.noreply.github.com"
           # A first release at the version already in the manifests is a no-op
           # commit; tag it anyway.
-          git diff --quiet || git commit -am "chore(release): v${{ inputs.version }}"
-          git tag -a "v${{ inputs.version }}" -m "v${{ inputs.version }}"
+          git diff --quiet || git commit -am "chore(release): v$VERSION"
+          git tag -a "v$VERSION" -m "v$VERSION"
           git push origin HEAD:main
-          git push origin "v${{ inputs.version }}"
+          git push origin "v$VERSION"
 
       - name: GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "v${{ inputs.version }}" --title "v${{ inputs.version }}" --generate-notes
+        run: gh release create "v$VERSION" --title "v$VERSION" --generate-notes
 
       - name: Publish from the tag
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -eu
-          gh workflow run publish.yml --ref "v${{ inputs.version }}"
+          gh workflow run publish.yml --ref "v$VERSION"
